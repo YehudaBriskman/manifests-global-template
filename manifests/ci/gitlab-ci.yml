@@ -1,0 +1,149 @@
+stages:
+  - test
+  - build
+  - deploy
+
+variables:
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+  POSTGRES_DB: test_db
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres
+  REDIS_HOST: redis
+
+# Templates
+.test-template: &test-template
+  stage: test
+  image: node:20-alpine
+  services:
+    - postgres:15-alpine
+    - redis:7-alpine
+  before_script:
+    - cd services/$SERVICE_NAME
+    - npm ci
+  script:
+    - npm run lint
+    - npm test
+  coverage: '/All files[^|]*\|[^|]*\s+([\d\.]+)/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/cobertura-coverage.xml
+    paths:
+      - services/$SERVICE_NAME/coverage/
+
+.build-template: &build-template
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - cd services/$SERVICE_NAME
+    - docker build -t $CI_REGISTRY_IMAGE/$SERVICE_NAME:$CI_COMMIT_SHORT_SHA .
+    - docker build -t $CI_REGISTRY_IMAGE/$SERVICE_NAME:$CI_COMMIT_REF_SLUG .
+    - docker push $CI_REGISTRY_IMAGE/$SERVICE_NAME:$CI_COMMIT_SHORT_SHA
+    - docker push $CI_REGISTRY_IMAGE/$SERVICE_NAME:$CI_COMMIT_REF_SLUG
+  only:
+    - main
+    - develop
+
+# Test Jobs
+test:api:
+  <<: *test-template
+  variables:
+    SERVICE_NAME: api
+    DATABASE_URL: postgresql://postgres:postgres@postgres:5432/test_db
+    REDIS_URL: redis://redis:6379
+
+test:frontend:
+  <<: *test-template
+  variables:
+    SERVICE_NAME: frontend
+
+test:worker:
+  <<: *test-template
+  variables:
+    SERVICE_NAME: worker
+    DATABASE_URL: postgresql://postgres:postgres@postgres:5432/test_db
+    REDIS_URL: redis://redis:6379
+
+# Build Jobs
+build:api:
+  <<: *build-template
+  variables:
+    SERVICE_NAME: api
+  needs:
+    - test:api
+
+build:frontend:
+  <<: *build-template
+  variables:
+    SERVICE_NAME: frontend
+  needs:
+    - test:frontend
+
+build:worker:
+  <<: *build-template
+  variables:
+    SERVICE_NAME: worker
+  needs:
+    - test:worker
+
+# Deploy to Staging
+deploy:staging:
+  stage: deploy
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache curl
+    # Install kubectl or your deployment tool
+  script:
+    - echo "Deploying to staging..."
+    # Add your deployment commands
+    # kubectl apply -f k8s/staging/
+  environment:
+    name: staging
+    url: https://staging.example.com
+  only:
+    - develop
+  needs:
+    - build:api
+    - build:frontend
+    - build:worker
+
+# Deploy to Production
+deploy:production:
+  stage: deploy
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache curl
+    # Install kubectl or your deployment tool
+  script:
+    - echo "Deploying to production..."
+    # Add your deployment commands
+    # kubectl apply -f k8s/production/
+  environment:
+    name: production
+    url: https://example.com
+  only:
+    - main
+  when: manual
+  needs:
+    - build:api
+    - build:frontend
+    - build:worker
+
+# Security Scanning (optional)
+security:scan:
+  stage: test
+  image: docker:24
+  services:
+    - docker:24-dind
+  script:
+    - docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy image $CI_REGISTRY_IMAGE/api:$CI_COMMIT_SHORT_SHA
+  allow_failure: true
+  only:
+    - main
+    - develop

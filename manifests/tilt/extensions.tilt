@@ -1,0 +1,42 @@
+# Tilt Extensions
+# Load commonly used Tilt extensions
+
+# Dotenv support
+load('ext://dotenv', 'dotenv')
+
+# Restart process
+load('ext://restart_process', 'docker_build_with_restart')
+
+# Helm support (if using Kubernetes)
+# load('ext://helm_remote', 'helm_remote')
+
+# Secret management
+load('ext://secret', 'secret_from_dict', 'secret_yaml_generic')
+
+# Namespace management
+# load('ext://namespace', 'namespace_create')
+
+# Add your custom helper functions here
+def load_env_file(filepath):
+    """Load environment variables from a file"""
+    env_vars = {}
+    if os.path.exists(filepath):
+        content = read_file(filepath)
+        for line in content.split('\n'):
+            line = line.strip()
+            if line and not line.startswith('#') and '=' in line:
+                key, value = line.split('=', 1)
+                env_vars[key.strip()] = value.strip().strip('"').strip("'")
+    return env_vars
+
+def sync_dependencies(service_name, package_files=['package.json', 'go.mod', 'requirements.txt', 'Cargo.toml']):
+    """Generate sync rules for common dependency files"""
+    syncs = []
+    for pkg_file in package_files:
+        path = 'services/{}/{}'.format(service_name, pkg_file)
+        if os.path.exists(path):
+            syncs.append(sync('services/{}/{}'.format(service_name, pkg_file), '/app/{}'.format(pkg_file)))
+    return syncs
+
+# Export functions
+__all__ = ['load_env_file', 'sync_dependencies']
